@@ -81,7 +81,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 #treeCanvas,#ambientCanvas{
   position:absolute;inset:0;width:100%;height:100%;pointer-events:none;
 }
-#treeCanvas{z-index:1}
+#treeCanvas{z-index:1;transform-origin:50% 100%;will-change:transform}
 #ambientCanvas{z-index:4}
 
 /* ===== SHARED CARD VIEW (Portrait-first Glossy Editorial Layout) ===== */
@@ -1804,31 +1804,35 @@ body.theme-paper .btn-run.fleeing {
   }
 
   function buildCardArtwork(instant = false) {
+    treeCv.style.transform = '';
     if (activeBgMode === 'flower') buildAsciiFlowers(instant);
     else if (activeBgMode === 'doodle') buildPixelDoodleHearts(instant);
     else buildAsciiTree(instant);
+    asciiTree.layer = null;
+    if (!instant && !RM && treeCv.width) {
+      const c = document.createElement('canvas');
+      c.width = treeCv.width; c.height = treeCv.height;
+      const g = c.getContext('2d');
+      g.setTransform(DPR, 0, 0, DPR, 0, 0);
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      asciiTree.layer = { c, g };
+    }
   }
 
   function drawAsciiTree(now) {
     if (!cardModeActive) return;
 
     if (asciiTree.cache) {
-      tctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-      tctx.clearRect(0, 0, W, H);
+      // Finished artwork is already on the canvas: move the whole layer instead of repainting it
       if (activeBgMode === 'doodle') {
         const boilStep = RM ? 0 : Math.floor(now * 0.008) % 4;
         const jx = boilStep === 1 ? 0.8 : (boilStep === 3 ? -0.8 : 0);
         const jy = boilStep === 2 ? 0.8 : (boilStep === 3 ? -0.5 : 0);
-        tctx.drawImage(asciiTree.cache, jx, jy, W, H);
+        treeCv.style.transform = `translate(${jx}px, ${jy}px)`;
         return;
       }
       const sway = RM ? 0 : Math.sin(now * 0.00085) * 0.0075;
-      tctx.save();
-      tctx.translate(W * 0.5, H);
-      tctx.rotate(sway);
-      tctx.translate(-W * 0.5, -H);
-      tctx.drawImage(asciiTree.cache, 0, 0, W, H);
-      tctx.restore();
+      treeCv.style.transform = `rotate(${sway}rad)`;
       return;
     }
 
@@ -1839,28 +1843,45 @@ body.theme-paper .btn-run.fleeing {
     tctx.textBaseline = 'middle';
 
     let allDone = true;
+    treeCv.style.transform = '';
+
+    const layer = asciiTree.layer;
+    if (layer) {
+      tctx.setTransform(1, 0, 0, 1, 0, 0);
+      tctx.drawImage(layer.c, 0, 0);
+      tctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    }
+    const lx = layer && layer.g;
+    const theme = appShell.className;
+    const isL = theme.includes('theme-light');
+    const isC = theme.includes('theme-crimson');
+    const isP = theme.includes('theme-paper');
 
     // 1. ASCII trunk & branches
     for (let i = 0; i < asciiTree.barkNodes.length; i++) {
       const n = asciiTree.barkNodes[i];
+      if (layer && n.kept) continue;
       const k = (t - n.t) / 0.22;
       if (k <= 0) { allDone = false; continue; }
       if (k < 1) allDone = false;
       const a = Math.min(1, k);
-      const isL = document.body.classList.contains('is-light') || (appShell && appShell.classList.contains('theme-light'));
-      const isC = appShell && appShell.classList.contains('theme-crimson');
-      const isP = appShell && appShell.classList.contains('theme-paper');
       const r = isP ? Math.round(58 + 52 * n.lit)  : (isL ? Math.round(52 + 44 * n.lit)  : (isC ? Math.round(24 + 44 * n.lit) : Math.round(52 + 88 * n.lit)));
       const g = isP ? Math.round(48 + 44 * n.lit)  : (isL ? Math.round(86 + 56 * n.lit)  : (isC ? Math.round(54 + 78 * n.lit) : Math.round(44 + 74 * n.lit)));
       const b = isP ? Math.round(44 + 38 * n.lit)  : (isL ? Math.round(138 + 68 * n.lit) : (isC ? Math.round(42 + 54 * n.lit) : Math.round(76 + 76 * n.lit)));
       tctx.font = `600 ${n.sz.toFixed(1)}px var(--f-mono), Consolas, monospace`;
       tctx.fillStyle = `rgba(${r},${g},${b},${(a * 0.86).toFixed(2)})`;
       tctx.fillText(n.ch, n.x, n.y);
+      if (lx && k >= 1) {
+        lx.font = tctx.font; lx.fillStyle = tctx.fillStyle;
+        lx.fillText(n.ch, n.x, n.y);
+        n.kept = true;
+      }
     }
 
     // 2. Blooming ASCII canopy glyphs
     for (let i = 0; i < asciiTree.blossoms.length; i++) {
       const bl = asciiTree.blossoms[i];
+      if (layer && bl.kept) continue;
       const k = (t - bl.t) / 0.45;
       if (k <= 0) { allDone = false; continue; }
       if (k < 1) allDone = false;
@@ -1874,6 +1895,15 @@ body.theme-paper .btn-run.fleeing {
       tctx.fillStyle = bl.col;
       tctx.fillText(bl.ch, 0, 0);
       tctx.restore();
+      if (lx && k >= 1) {
+        lx.save();
+        lx.globalAlpha = bl.alpha;
+        lx.font = `600 ${bl.sz.toFixed(1)}px var(--f-mono), Consolas, monospace`;
+        lx.fillStyle = bl.col;
+        lx.fillText(bl.ch, bl.x, bl.y);
+        lx.restore();
+        bl.kept = true;
+      }
     }
 
     if (allDone && t > asciiTree.maxTime) {
@@ -1882,6 +1912,7 @@ body.theme-paper .btn-run.fleeing {
       cc.height = treeCv.height;
       cc.getContext('2d').drawImage(treeCv, 0, 0);
       asciiTree.cache = cc;
+      asciiTree.layer = null;
       asciiTree.done = true;
     }
   }
@@ -3490,14 +3521,33 @@ body.theme-paper .btn-run.fleeing {
       if (typeof onAssetsReady === "function") onAssetsReady();
     }
 
-    stickers.forEach((s, idx) => {
-      s.img.onload = () => { s.ready = true; checkNotify(); };
-      s.img.src = STICKER_SRCS[idx];
-    });
-    imgDenjiR.onload = () => { readyDR = true; checkNotify(); }; imgDenjiR.src = DENJI_R_SRC;
-    imgDenjiL.onload = () => { readyDL = true; checkNotify(); }; imgDenjiL.src = DENJI_L_SRC;
-    imgOcean.onload  = () => { readyOC = true; checkNotify(); }; imgOcean.src  = OCEAN_SRC;
-    imgArrow.onload  = () => { readyAR = true; checkNotify(); }; imgArrow.src  = ARROW_SRC;
+    let assetsOn = false;
+    function loadAssets() {
+      if (assetsOn) return;
+      assetsOn = true;
+      stickers.forEach((s, idx) => {
+        s.img.onload = () => { s.ready = true; checkNotify(); };
+        s.img.src = STICKER_SRCS[idx];
+      });
+      imgDenjiR.onload = () => { readyDR = true; checkNotify(); }; imgDenjiR.src = DENJI_R_SRC;
+      imgDenjiL.onload = () => { readyDL = true; checkNotify(); }; imgDenjiL.src = DENJI_L_SRC;
+      imgOcean.onload  = () => { readyOC = true; checkNotify(); }; imgOcean.src  = OCEAN_SRC;
+      imgArrow.onload  = () => { readyAR = true; checkNotify(); }; imgArrow.src  = ARROW_SRC;
+      [...stickers.map((s) => s.img), imgDenjiR, imgDenjiL, imgOcean, imgArrow]
+        .forEach((i) => i.decode && i.decode().catch(() => {}));
+    }
+    function releaseAssets() {
+      if (!assetsOn) return;
+      assetsOn = false;
+      [...stickers.map((s) => s.img), imgDenjiR, imgDenjiL, imgOcean, imgArrow]
+        .forEach((i) => { i.onload = null; i.removeAttribute("src"); });
+      stickers.forEach((s) => { s.ready = false; });
+      readyDR = readyDL = readyOC = readyAR = false;
+      pagesBaked = false;
+      clearSprites();
+      [pageRightDynamicC, pageLeftCyanC, pageCyanBackC, pageInnerSkyC, pageCoverC]
+        .forEach((c) => { c.width = 0; c.height = 0; });
+    }
 
     /* =======================================================================
        OFFSCREEN BAKED TEXTURES (Grid Paper, Cyanotype Floral, Magazine Pages)
@@ -3551,6 +3601,56 @@ body.theme-paper .btn-run.fleeing {
     const [pageCyanBackC, pcbCtx]    = MK(PW, PH); // Back of cyanotype spread (dark floral bloom)
     const [pageInnerSkyC, pisCtx]    = MK(PW, PH); // Inner sky-cloud spread ("Same sky, different version of me.")
     const [pageCoverC, covCtx]       = MK(PW, PH); // Front editorial magazine cover ("visynor" + Sticker S6)
+
+    /* ---------- Pre-drawn blur & shadow sprites ----------
+       Blur and shadowBlur are very slow on phone GPUs/CPUs when repeated every frame.
+       Each soft shape is now drawn ONCE at screen resolution and then only copied. */
+    const spriteCache = new Map();
+    const devScale = () => cinemaCanvas.width / W;   // device px per scene unit
+    function clearSprites() {
+      spriteCache.forEach((s) => { s.c.width = 0; s.c.height = 0; });
+      spriteCache.clear();
+    }
+    // box = [left, top, width, height] in local units, res = sprite px per local unit
+    function sprite(key, box, res, paint) {
+      let s = spriteCache.get(key);
+      if (!s) {
+        const [c, g] = MK(Math.ceil(box[2] * res), Math.ceil(box[3] * res));
+        g.imageSmoothingEnabled = true;
+        g.imageSmoothingQuality = "high";
+        g.scale(res, res);
+        g.translate(-box[0], -box[1]);
+        paint(g);
+        s = { c, x: box[0], y: box[1], w: c.width / res, h: c.height / res };
+        spriteCache.set(key, s);
+      }
+      return s;
+    }
+    const blit = (c, s) => c.drawImage(s.c, s.x, s.y, s.w, s.h);
+
+    // Gaussian-blurred rectangle of any size, stretched from one small pre-blurred tile
+    function softRect(c, x, y, w, h, blurPx, color) {
+      const k = devScale(), R = 0.25;                 // blur is soft: quarter res is enough
+      const pad = blurPx * 3 / k;                     // filter blur is measured in device px
+      const corner = pad * 2, inner = pad * 2 + 40;
+      const s = sprite(`rect|${blurPx}|${color}|${k.toFixed(3)}`,
+        [-pad, -pad, inner + pad * 2, inner + pad * 2], k * R, (g) => {
+          g.filter = `blur(${blurPx * R}px)`;
+          g.fillStyle = color;
+          g.fillRect(0, 0, inner, inner);
+        });
+      const res = k * R, cs = (pad + corner) * res, sw = s.c.width, sh = s.c.height;
+      const cw = Math.min(pad + corner, (w + pad * 2) / 2), ch = Math.min(pad + corner, (h + pad * 2) / 2);
+      const xs = [x - pad, x - pad + cw, x + w + pad - cw, x + w + pad];
+      const ys = [y - pad, y - pad + ch, y + h + pad - ch, y + h + pad];
+      const ux = [0, cs, sw - cs, sw], uy = [0, cs, sh - cs, sh];
+      for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) {
+        const dw = xs[i + 1] - xs[i], dh = ys[j + 1] - ys[j];
+        if (dw > 0.01 && dh > 0.01) {
+          c.drawImage(s.c, ux[i], uy[j], ux[i + 1] - ux[i], uy[j + 1] - uy[j], xs[i], ys[j], dw, dh);
+        }
+      }
+    }
 
     // Helper: draw soft botanical cyanotype flower silhouette
     function drawCyanFlower(g, cx, cy, r, rot, color) {
@@ -3635,9 +3735,9 @@ body.theme-paper .btn-run.fleeing {
 
     // Helper: draw stylized translucent Koi Fish (with undulating S-curve body & tail!)
     function drawKoiFish(g, x, y, scale, angle, phase, fillStyle, shadowOffset = null) {
-      const drawBody = (c) => {
-        const wag = Math.sin(phase) * 11;
-        const tailWag = Math.sin(phase - 0.85) * 18;
+      const drawBody = (c, ph = phase) => {
+        const wag = Math.sin(ph) * 11;
+        const tailWag = Math.sin(ph - 0.85) * 18;
         c.beginPath();
         c.moveTo(46, 0);
         c.bezierCurveTo(38, -16, 12, -19 + wag * 0.25, -18, -10 + wag * 0.65);
@@ -3667,14 +3767,19 @@ body.theme-paper .btn-run.fleeing {
       };
 
       if (shadowOffset) {
+        // The tail motion repeats, so 32 pre-blurred poses cover the whole swim cycle
+        const TAU = Math.PI * 2, N = 32;
+        const k = ((Math.round((((phase % TAU) + TAU) % TAU) / TAU * N)) % N);
+        const sh = sprite(`koi|${k}`, [-112, -72, 184, 144], 0.75, (cg) => {
+          cg.filter = `blur(${9 * 0.75 / 1.04}px)`;
+          cg.fillStyle = "rgba(42, 62, 92, 0.22)";
+          drawBody(cg, k / N * TAU);
+        });
         g.save();
         g.translate(x + shadowOffset[0], y + shadowOffset[1]);
         g.rotate(angle);
         g.scale(scale * 1.04, scale * 1.04);
-        g.filter = "blur(9px)";
-        g.fillStyle = "rgba(42, 62, 92, 0.22)";
-        drawBody(g);
-        g.filter = "none";
+        blit(g, sh);
         g.restore();
       }
 
@@ -3689,6 +3794,9 @@ body.theme-paper .btn-run.fleeing {
 
     // Bake the static magazine pages once stickers are loaded!
     function bakeMagazinePages() {
+      [pageRightDynamicC, pageLeftCyanC, pageCyanBackC, pageInnerSkyC, pageCoverC]
+        .forEach((c) => { c.width = PW; c.height = PH; });
+      clearSprites();
       // --- PAGE A: Open Left Spread (Cyanotype Blue Flowers + Editorial Columns) ---
       plCtx.fillStyle = "#eef2f7";
       plCtx.fillRect(0, 0, PW, PH);
@@ -3837,10 +3945,8 @@ body.theme-paper .btn-run.fleeing {
        DYNAMIC RIGHT MAGAZINE PAGE RENDERER (Live Music Player + Koi Shadows)
        Used both flat in Zone 4 (9.8s..14.9s) and in 3D during Pull-back/Flip!
        ======================================================================= */
-    function updateRightMagazinePage(t) {
-      const g = prCtx;
-      g.clearRect(0, 0, PW, PH);
-
+    function paintPageBase(g) {
+      const discX = 556, discY = 166, discR = 114;
       // Lower half: crisp white editorial paper
       g.fillStyle = "#f4f6fa";
       g.fillRect(0, 0, PW, PH);
@@ -3866,7 +3972,6 @@ body.theme-paper .btn-run.fleeing {
       g.fillRect(0, 0, 56, PH);
 
       // --- RIGHT SIDE OF BLUE PANEL: CIRCULAR PLAYER DISC + LYRICS + CONTROLS ---
-      const discX = 556, discY = 166, discR = 114;
       g.save();
       g.shadowColor = "rgba(28, 66, 112, 0.22)";
       g.shadowBlur = 18;
@@ -3875,6 +3980,33 @@ body.theme-paper .btn-run.fleeing {
       g.arc(discX, discY, discR, 0, Math.PI * 2);
       g.fill();
       g.restore();
+    }
+
+    // Lower-half lettering never changes (the white paper under it comes from the base layer)
+    function paintPageLower(g) {
+      g.textAlign = "left";
+      g.fillStyle = "#16191e";
+      g.font = `400 76px ${SERIF}`;
+      g.fillText("FROM THE", 54, 578);
+      g.fillText("COVER", 54, 650);
+      g.fillText("OF", 54, 722);
+      g.fillText("A", 54, 794);
+      g.font = `400 74px ${SERIF}`;
+      g.fillText("MAGAZINE", 54, 868);
+
+      // Blue "love :3" pill badge at bottom-left
+      g.fillStyle = "#4b85c9";
+      g.fillRect(54, 898, 178, 52);
+      g.fillStyle = "#ffffff";
+      g.font = `400 34px ${SANS}`;
+      g.fillText("love :3", 86, 935);
+    }
+
+    function updateRightMagazinePage(t) {
+      const g = prCtx;
+      const blueH = 472;
+      const discX = 556, discY = 166, discR = 114;
+      blit(g, sprite("pageBase", [0, 0, PW, PH], 1, paintPageBase));
 
       // Inside circle: VISYNOR header + animated sticker strip + mini caption
       g.save();
@@ -3984,32 +4116,20 @@ body.theme-paper .btn-run.fleeing {
       g.beginPath();
       g.rect(26, 0, PW - 26, blueH + 14);
       g.clip();
-      g.shadowColor = "rgba(26, 56, 98, 0.24)";
-      g.shadowBlur = 20;
-      g.shadowOffsetY = 6;
       const hx = 14 + (1 - heroIn) * -90;
       const hy = 20 + (1 - heroIn) * 140 + heroBob;
-      drawStickerFit(g, 6, hx, hy, 442, 466, "contain", 1.0);
+      g.translate(hx, hy);
+      blit(g, sprite("hero", [-30, -30, 502, 532], 1, (cg) => {
+        cg.shadowColor = "rgba(26, 56, 98, 0.24)";
+        cg.shadowBlur = 20;
+        cg.shadowOffsetY = 6;
+        drawStickerFit(cg, 6, 0, 0, 442, 466, "contain", 1.0);
+      }));
       g.restore();
 
-      // --- LOWER HALF: "FROM THE / COVER / OF / A / MAGAZINE" + "love :3" + SWIMMING KOI ---
+      // --- LOWER HALF (pre-drawn once) + SWIMMING KOI ---
       g.save();
-      g.fillStyle = "#16191e";
-      g.textAlign = "left";
-      g.font = `400 76px ${SERIF}`;
-      g.fillText("FROM THE", 54, 578);
-      g.fillText("COVER", 54, 650);
-      g.fillText("OF", 54, 722);
-      g.fillText("A", 54, 794);
-      g.font = `400 74px ${SERIF}`;
-      g.fillText("MAGAZINE", 54, 868);
-
-      // Blue "love :3" pill badge at bottom-left
-      g.fillStyle = "#4b85c9";
-      g.fillRect(54, 898, 178, 52);
-      g.fillStyle = "#ffffff";
-      g.font = `400 34px ${SANS}`;
-      g.fillText("love :3", 86, 935);
+      blit(g, sprite("pageLower", [0, blueH + 14, PW, PH - blueH - 14], 1, paintPageLower));
 
       // 5 Translucent Indigo/Periwinkle Koi Fish swimming smoothly across the lower page with real cast shadows!
       const kt = Math.max(0, t - 14.5);
@@ -4175,27 +4295,33 @@ body.theme-paper .btn-run.fleeing {
 
     // Photo Card with custom Sticker over a dreamy pastel backdrop
     function drawPhotoCard(c, stickerIdx, cx, cy, w, h, rot, skyVariant, borderW = 10, shadow = 18) {
+      const res = devScale() * 1.08;                  // covers the camera's zoom range
+      const m = borderW + 44;
+      const card = sprite(`card|${stickerIdx}|${w}|${h}|${skyVariant}|${res.toFixed(3)}`,
+        [-w / 2 - m, -h / 2 - m, w + m * 2, h + m * 2], res, (c) => {
+          if (shadow > 0) {
+            c.shadowColor = "rgba(38, 52, 82, 0.24)";
+            c.shadowBlur = shadow * res;
+            c.shadowOffsetY = 6 * res;
+          }
+          c.fillStyle = "#ffffff";
+          c.fillRect(-w / 2 - borderW, -h / 2 - borderW, w + borderW * 2, h + borderW * 2);
+          c.shadowColor = "transparent";
+
+          // Centered sky + sticker inside clip
+          c.save();
+          c.beginPath();
+          c.rect(-w / 2, -h / 2, w, h);
+          c.clip();
+          c.translate(-w / 2, -h / 2);
+          drawSkyBackdrop(c, w, h, skyVariant);
+          drawStickerFit(c, stickerIdx, w * 0.04, h * 0.05, w * 0.92, h * 0.95, "contain", 1.0);
+          c.restore();
+      });
       c.save();
       c.translate(cx, cy);
       c.rotate(rot);
-      if (shadow > 0) {
-        c.shadowColor = "rgba(38, 52, 82, 0.24)";
-        c.shadowBlur = shadow;
-        c.shadowOffsetY = 6;
-      }
-      c.fillStyle = "#ffffff";
-      c.fillRect(-w / 2 - borderW, -h / 2 - borderW, w + borderW * 2, h + borderW * 2);
-      c.shadowColor = "transparent";
-
-      // Centered sky + sticker inside clip
-      c.save();
-      c.beginPath();
-      c.rect(-w / 2, -h / 2, w, h);
-      c.clip();
-      c.translate(-w / 2, -h / 2);
-      drawSkyBackdrop(c, w, h, skyVariant);
-      drawStickerFit(c, stickerIdx, w * 0.04, h * 0.05, w * 0.92, h * 0.95, "contain", 1.0);
-      c.restore();
+      blit(c, card);
       c.restore();
     }
 
@@ -4254,12 +4380,14 @@ body.theme-paper .btn-run.fleeing {
       c.save();
       c.translate(cx, cy);
       c.rotate(rot);
-      c.shadowColor = "rgba(38, 56, 86, 0.2)";
-      c.shadowBlur = 22;
-      c.shadowOffsetY = 8;
-      c.fillStyle = "rgba(252, 253, 255, 0.96)";
-      c.fillRect(-cw / 2, -ch / 2, cw, ch);
-      c.shadowColor = "transparent";
+      const dres = devScale() * 1.08;
+      blit(c, sprite(`dict|${dres.toFixed(3)}`, [-cw / 2 - 40, -ch / 2 - 40, cw + 80, ch + 90], dres, (cg) => {
+        cg.shadowColor = "rgba(38, 56, 86, 0.2)";
+        cg.shadowBlur = 22 * dres;
+        cg.shadowOffsetY = 8 * dres;
+        cg.fillStyle = "rgba(252, 253, 255, 0.96)";
+        cg.fillRect(-cw / 2, -ch / 2, cw, ch);
+      }));
 
       const lx = -cw / 2 + 28, ty = -ch / 2 + 64;
       // Blue "love:"
@@ -4407,7 +4535,7 @@ body.theme-paper .btn-run.fleeing {
       // 1. Moving dappled tree-leaf shadow canopy (multiply blend)
       c.save();
       c.globalCompositeOperation = "multiply";
-      c.filter = "blur(14px)";
+      const k = devScale();
       const driftX = Math.sin(t * 0.85) * 26;
       const driftY = Math.cos(t * 0.65) * 16;
       const clusters = [
@@ -4421,12 +4549,17 @@ body.theme-paper .btn-run.fleeing {
         c.save();
         c.translate(x + driftX * (0.7 + (i % 3) * 0.25), y + driftY * (0.7 + (i % 2) * 0.3));
         c.rotate(a + Math.sin(t * 1.1 + i) * 0.06);
-        c.beginPath();
-        c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-        c.fill();
+        const reach = 14 * 3 / k;
+        blit(c, sprite(`leaf|${i}|${k.toFixed(3)}`,
+          [-rx - reach, -ry - reach, (rx + reach) * 2, (ry + reach) * 2], k * 0.35, (cg) => {
+            cg.filter = `blur(${14 * 0.35}px)`;
+            cg.fillStyle = "rgba(176, 194, 224, 0.42)";
+            cg.beginPath();
+            cg.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+            cg.fill();
+          }));
         c.restore();
       }
-      c.filter = "none";
       c.restore();
 
       // 2. Soft-focus foreground white petals drifting across lens
@@ -4445,12 +4578,15 @@ body.theme-paper .btn-run.fleeing {
         c.save();
         c.translate(px, py);
         c.rotate(p.rot + Math.sin(t * 1.4 + i) * 0.25);
-        c.filter = `blur(${p.blur}px)`;
-        c.fillStyle = "rgba(252, 254, 255, 0.88)";
-        c.beginPath();
-        c.ellipse(0, 0, p.r, p.r * 0.56, 0, 0, Math.PI * 2);
-        c.fill();
-        c.filter = "none";
+        const reach = p.blur * 3 / k;
+        blit(c, sprite(`petal|${i}|${k.toFixed(3)}`,
+          [-p.r - reach, -p.r * 0.56 - reach, (p.r + reach) * 2, (p.r * 0.56 + reach) * 2], k * 0.6, (cg) => {
+            cg.filter = `blur(${p.blur * 0.6}px)`;
+            cg.fillStyle = "rgba(252, 254, 255, 0.88)";
+            cg.beginPath();
+            cg.ellipse(0, 0, p.r, p.r * 0.56, 0, 0, Math.PI * 2);
+            cg.fill();
+          }));
         c.restore();
       }
       c.restore();
@@ -4631,15 +4767,20 @@ body.theme-paper .btn-run.fleeing {
         // Card 3: top-right (Sticker S4)
         drawPhotoCard(c, 4, z2x + 295, z2y - 315 + fBob * 0.6, 160, 185, 0.03, "meadow", 8, 14);
 
-        // Center tilted crisp white quote banner
+        // Center tilted crisp white quote banner (pre-drawn)
+        const bres = devScale() * 1.08;
+        const banner = sprite(`banner|${bres.toFixed(3)}`, [-400, -150, 800, 300], bres, (c) => {
+          c.textBaseline = "alphabetic";
+          c.shadowColor = "rgba(50, 65, 98, 0.1)";
+          c.shadowBlur = 24 * bres;
+          c.fillStyle = "#ffffff";
+          c.fillRect(-355, -108, 710, 210);
+          c.shadowColor = "transparent";
+        });
         c.save();
         c.translate(z2x + 35, z2y + 26);
         c.rotate(0.025);
-        c.shadowColor = "rgba(50, 65, 98, 0.1)";
-        c.shadowBlur = 24;
-        c.fillStyle = "#ffffff";
-        c.fillRect(-355, -108, 710, 210);
-        c.shadowColor = "transparent";
+        blit(c, banner);
         c.fillStyle = "#171a20";
         c.textAlign = "center";
         c.font = `400 46px ${SERIF}`;
@@ -4714,10 +4855,13 @@ body.theme-paper .btn-run.fleeing {
         // LARGE Center Foreground Hero Cutout: Sticker S5 (Full seated pose, parallax forward!)
         c.save();
         c.translate(z3x - 30 + px * 0.45, z3y + 88 + py * 0.35 + gBob);
-        c.shadowColor = "rgba(30, 42, 68, 0.32)";
-        c.shadowBlur = 28;
-        c.shadowOffsetY = 10;
-        drawStickerFit(c, 5, -210, -290, 420, 560, "contain", 1.0);
+        const hres = devScale() * 1.08;
+        blit(c, sprite(`gallery|${hres.toFixed(3)}`, [-260, -340, 520, 670], hres, (cg) => {
+          cg.shadowColor = "rgba(30, 42, 68, 0.32)";
+          cg.shadowBlur = 28 * hres;
+          cg.shadowOffsetY = 10 * hres;
+          drawStickerFit(cg, 5, -210, -290, 420, 560, "contain", 1.0);
+        }));
         c.restore();
 
         // Bottom-Right White Dictionary Card ("love: [luv] - n.")
@@ -4737,8 +4881,20 @@ body.theme-paper .btn-run.fleeing {
         c.save();
         c.translate(z4x, z4y);
         c.rotate(0.01);
-        c.shadowColor = "rgba(34, 52, 82, 0.22)";
-        c.shadowBlur = 32;
+        {
+          const pw = PW * pageScale, ph = PH * pageScale, R = 0.25;
+          const x0 = -pw * 0.5, y0 = -472 * pageScale * 0.5, k = devScale();
+          const shadowOnly = sprite(`pageShadow|${k.toFixed(3)}`,
+            [x0 - 48, y0 - 48, pw + 96, ph + 96], k * R, (cg) => {
+              const away = 8000;                       // draw the rect off-canvas, keep only its shadow
+              cg.shadowColor = "rgba(34, 52, 82, 0.22)";
+              cg.shadowBlur = 32 * R;
+              cg.shadowOffsetX = away;
+              cg.fillStyle = "#000";
+              cg.fillRect(x0 - away / (k * R), y0, pw, ph);
+            });
+          blit(c, shadowOnly);
+        }
         c.drawImage(
           pageRightDynamicC,
           0, 0, PW, PH,
@@ -4772,7 +4928,7 @@ body.theme-paper .btn-run.fleeing {
        (14.75s..20.022s) — Continuous handoff from Zone 4!
        ======================================================================= */
     function renderScene5Magazine3D(c, t) {
-      updateRightMagazinePage(t);
+      if (t < 17.70) updateRightMagazinePage(t);
 
       // 1. Bright airy sunlit sky & cloud backdrop
       drawSkyBackdrop(c, W, H, "light");
@@ -4810,10 +4966,7 @@ body.theme-paper .btn-run.fleeing {
       c.save();
       c.translate(spineX + 34, spineY + 42);
       c.rotate(magRot);
-      c.filter = "blur(26px)";
-      c.fillStyle = "rgba(42, 62, 96, 0.24)";
-      c.fillRect(-PW * magScale * (1 - smoothstep(0.15, 0.75, flipP)), -PH * magScale * 0.5, PW * magScale * (2 - smoothstep(0.15, 0.75, flipP)), PH * magScale);
-      c.filter = "none";
+      softRect(c, -PW * magScale * (1 - smoothstep(0.15, 0.75, flipP)), -PH * magScale * 0.5, PW * magScale * (2 - smoothstep(0.15, 0.75, flipP)), PH * magScale, 26, "rgba(42, 62, 96, 0.24)");
       c.restore();
 
       // --- 3D MAGAZINE PAGE STACK ---
@@ -4865,6 +5018,8 @@ body.theme-paper .btn-run.fleeing {
     }
 
     return {
+      load: loadAssets,
+      release: releaseAssets,
       width: W,
       height: H,
       duration: DURATION,
@@ -4939,15 +5094,32 @@ body.theme-paper .btn-run.fleeing {
     function notifyReady() {
       if (typeof onAssetsReady === "function") onAssetsReady();
     }
-    imgBase.onload = () => { readyBase = true; notifyReady(); };
-    imgGirl.onload = () => { readyGirl = true; notifyReady(); };
-    imgBoy.onload  = () => { readyBoy  = true; notifyReady(); };
-    imgLyr.onload  = () => { readyLyr  = true; notifyReady(); };
 
-    imgBase.src = BASE_SRC;
-    imgGirl.src = GIRL_SRC;
-    imgBoy.src  = BOY_SRC;
-    imgLyr.src  = LYRIC_SRC;
+    let assetsOn = false;
+    function loadAssets() {
+      if (assetsOn) return;
+      assetsOn = true;
+      imgBase.onload = () => { readyBase = true; notifyReady(); };
+      imgBase.src = BASE_SRC;
+      if (imgBase.decode) imgBase.decode().catch(() => {});
+      imgGirl.onload = () => { readyGirl = true; notifyReady(); };
+      imgGirl.src = GIRL_SRC;
+      if (imgGirl.decode) imgGirl.decode().catch(() => {});
+      imgBoy.onload = () => { readyBoy = true; notifyReady(); };
+      imgBoy.src = BOY_SRC;
+      if (imgBoy.decode) imgBoy.decode().catch(() => {});
+      imgLyr.onload = () => { readyLyr = true; notifyReady(); };
+      imgLyr.src = LYRIC_SRC;
+      if (imgLyr.decode) imgLyr.decode().catch(() => {});
+    }
+    function releaseAssets() {
+      if (!assetsOn) return;
+      assetsOn = false;
+      imgBase.onload = null; imgBase.removeAttribute("src"); readyBase = false;
+      imgGirl.onload = null; imgGirl.removeAttribute("src"); readyGirl = false;
+      imgBoy.onload = null; imgBoy.removeAttribute("src"); readyBoy = false;
+      imgLyr.onload = null; imgLyr.removeAttribute("src"); readyLyr = false;
+    }
 
     function createFeatherMask(w, h, pad) {
       const fullV = document.createElement("canvas");
@@ -5059,6 +5231,8 @@ body.theme-paper .btn-run.fleeing {
     }
 
     return {
+      load: loadAssets,
+      release: releaseAssets,
       width: W,
       height: H,
       duration: DURATION,
@@ -5189,12 +5363,27 @@ body.theme-paper .btn-run.fleeing {
     function notifyReady() {
       if (typeof onAssetsReady === "function") onAssetsReady();
     }
-    imgBoil.onload = () => { readyBoil = true; notifyReady(); };
-    imgLyr.onload  = () => { readyLyr  = true; notifyReady(); };
-    imgWm.onload   = () => { readyWm   = true; notifyReady(); };
-    imgBoil.src = BOIL_SRC;
-    imgLyr.src  = LYRIC_SRC;
-    imgWm.src   = WM_SRC;
+    let assetsOn = false;
+    function loadAssets() {
+      if (assetsOn) return;
+      assetsOn = true;
+      imgBoil.onload = () => { readyBoil = true; notifyReady(); };
+      imgBoil.src = BOIL_SRC;
+      if (imgBoil.decode) imgBoil.decode().catch(() => {});
+      imgLyr.onload = () => { readyLyr = true; notifyReady(); };
+      imgLyr.src = LYRIC_SRC;
+      if (imgLyr.decode) imgLyr.decode().catch(() => {});
+      imgWm.onload = () => { readyWm = true; notifyReady(); };
+      imgWm.src = WM_SRC;
+      if (imgWm.decode) imgWm.decode().catch(() => {});
+    }
+    function releaseAssets() {
+      if (!assetsOn) return;
+      assetsOn = false;
+      imgBoil.onload = null; imgBoil.removeAttribute("src"); readyBoil = false;
+      imgLyr.onload = null; imgLyr.removeAttribute("src"); readyLyr = false;
+      imgWm.onload = null; imgWm.removeAttribute("src"); readyWm = false;
+    }
 
     function getCameraShift(t) {
       const idxF = clamp(t * 15.0, 0, CAM_SHIFTS.length - 1);
@@ -5233,6 +5422,8 @@ body.theme-paper .btn-run.fleeing {
     }
 
     return {
+      load: loadAssets,
+      release: releaseAssets,
       width: W,
       height: H,
       duration: DURATION,
@@ -5368,15 +5559,32 @@ body.theme-paper .btn-run.fleeing {
     function notifyReady() {
       if (typeof onAssetsReady === "function") onAssetsReady();
     }
-    imgBase.onload = () => { readyBase = true; notifyReady(); };
-    imgBun.onload  = () => { readyBun  = true; notifyReady(); };
-    imgBat.onload  = () => { readyBat  = true; notifyReady(); };
-    imgLyr.onload  = () => { readyLyr  = true; notifyReady(); };
 
-    imgBase.src = BASE_SRC;
-    imgBun.src  = BUNNY_SRC;
-    imgBat.src  = BATMAN_SRC;
-    imgLyr.src  = LYRIC_SRC;
+    let assetsOn = false;
+    function loadAssets() {
+      if (assetsOn) return;
+      assetsOn = true;
+      imgBase.onload = () => { readyBase = true; notifyReady(); };
+      imgBase.src = BASE_SRC;
+      if (imgBase.decode) imgBase.decode().catch(() => {});
+      imgBun.onload = () => { readyBun = true; notifyReady(); };
+      imgBun.src = BUNNY_SRC;
+      if (imgBun.decode) imgBun.decode().catch(() => {});
+      imgBat.onload = () => { readyBat = true; notifyReady(); };
+      imgBat.src = BATMAN_SRC;
+      if (imgBat.decode) imgBat.decode().catch(() => {});
+      imgLyr.onload = () => { readyLyr = true; notifyReady(); };
+      imgLyr.src = LYRIC_SRC;
+      if (imgLyr.decode) imgLyr.decode().catch(() => {});
+    }
+    function releaseAssets() {
+      if (!assetsOn) return;
+      assetsOn = false;
+      imgBase.onload = null; imgBase.removeAttribute("src"); readyBase = false;
+      imgBun.onload = null; imgBun.removeAttribute("src"); readyBun = false;
+      imgBat.onload = null; imgBat.removeAttribute("src"); readyBat = false;
+      imgLyr.onload = null; imgLyr.removeAttribute("src"); readyLyr = false;
+    }
 
     // Reusable feathered-edge scratch buffers so animated character patches blend
     // 100% seamlessly into the clean base MRT plate with zero rectangular edges!
@@ -5481,6 +5689,8 @@ body.theme-paper .btn-run.fleeing {
     }
 
     return {
+      load: loadAssets,
+      release: releaseAssets,
       width: W,
       height: H,
       duration: DURATION,
@@ -5835,6 +6045,17 @@ body.theme-paper .btn-run.fleeing {
     if (idx < 0 || idx >= CHAPTERS.length) return;
     currentChapterIdx = idx;
     const ch = CHAPTERS[idx];
+
+    // Only this chapter's pictures stay in memory; they decode while the card is being read
+    CHAPTERS.forEach((other) => {
+      if (other !== ch && other.engine && other.engine.release) other.engine.release();
+    });
+    if (ch.engine && ch.engine.load) ch.engine.load();
+    const garden = window.NocturnalGardenStage;
+    if (garden) {
+      if (ch.stageType === 'webgl') garden.prewarm();   // build 3D while the dissolve still covers the screen
+      else garden.release();
+    }
     if (needsCardResize) syncCardCanvases();
     pillStrong.textContent = ch.pillStrong || '';
     cardPreface.textContent = ch.prefaceText || '';
@@ -11369,7 +11590,7 @@ const GLYPH_SET = ".,:'`~^;+*=/?!irltfcvunxzj71235hkabdeopmwq#%&@";
         lunarHydrangeaMesh.scale.setScalar(fitScale);
         lunarHydrangeaMesh.lookAt(camera.position);
 
-        if ((nowMs - lastHydrangeaRenderMs >= 31.0) || Math.abs(hydrangeaTime - lastHydrangeaT) > 0.08) {
+        if (hydrangeaTime !== lastHydrangeaT && (nowMs - lastHydrangeaRenderMs >= 31.0 || Math.abs(hydrangeaTime - lastHydrangeaT) > 0.08)) {
           lunarHydrangeaEngine.renderAtTime(hydrangeaTime);
           lunarHydrangeaTex.needsUpdate = true;
           lastHydrangeaRenderMs = nowMs;
@@ -11454,6 +11675,36 @@ const GLYPH_SET = ".,:'`~^;+*=/?!irltfcvunxzj71235hkabdeopmwq#%&@";
     }
 
     window.NocturnalGardenStage = {
+      // Build geometry and compile shaders while the question card is up, not as the music starts
+      prewarm() {
+        if (s5Booted) return;
+        ensureBooted();
+        try {
+          renderer.compile(scene, camera);
+          if (composer) composer.render(); else renderer.render(scene, camera);
+        } catch (_) {}
+      },
+      // Free the 3D memory once the story has moved past this chapter
+      release() {
+        if (!s5Booted || s5Active) return;
+        s5Booted = false;
+        disposeGroupChildren(gardenGroup);
+        disposeGroupChildren(butterflyGroup);
+        disposeGroupChildren(skyGroup);
+        disposeGroupChildren(showcaseGroup);
+        butterflyFlocks.length = 0;
+        butterflyHaloPoints = null;
+        starfieldPoints = null;
+        showcasePetals = [];
+        if (controls) { controls.dispose(); controls = null; }
+        if (composer) { composer.dispose(); composer = null; bloomPass = null; }
+        if (renderer) {
+          renderer.dispose();
+          renderer.forceContextLoss();
+          renderer.domElement.remove();
+          renderer = null;
+        }
+      },
       mountAndPlay(trackRef) {
         externalTrackRef = trackRef || null;
         s5Active = true;
